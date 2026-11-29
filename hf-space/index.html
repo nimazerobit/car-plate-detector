@@ -379,6 +379,7 @@
       'AW': { fa: 'ع', desc: 'عمومی و تاکسی - Taxi' },
       'BB': { fa: 'ب', desc: 'شخصی - Private' },
       'DD': { fa: 'د', desc: 'شخصی - Private' },
+      'GG': { fa: 'گ', desc: 'گ' },
       'GH': { fa: 'ق', desc: 'شخصی - Private' },
       'HH': { fa: 'ه', desc: 'شخصی - Private' },
       'JJ': { fa: 'ج', desc: 'نظامی و شخصی' },
@@ -774,7 +775,7 @@
         keptChars = await runCharOcr(imageElement, plateCropRect, confThresh);
 
         // Finish here when a crop has recognizable characters or OCR-only mode is selected.
-        if (keptChars.length >= 2 || currentDetectionMode === 'ocr') {
+        if (parseRegistration(keptChars) || currentDetectionMode === 'ocr') {
           pipelineInfo = 'Plate crop OCR';
         } else if (currentDetectionMode === 'auto') {
           // If auto failed to find characters on crop, fallback to full scene search
@@ -836,7 +837,32 @@
       btnDownloadResult.classList.remove('hidden');
     }
 
-    // Render Iranian License Plate (Fixed: no FontAwesome .fa-font conflict)
+    function parseRegistration(chars) {
+      const [first, second, letter, third, fourth, fifth, ...rightSide] = chars;
+      const isDigit = char => char != null && /^\d$/.test(char.label);
+      if (!letter || isDigit(letter) || ![first, second, third, fourth, fifth].every(isDigit)) {
+        return null;
+      }
+
+      // The top row of the right-side box is the region. Extra digits can sit below it.
+      const centerY = char => (char.y1 + char.y2) / 2;
+      const maxRegionCenter = fifth.y1 + (fifth.y2 - fifth.y1) * 0.65;
+      const byRow = rightSide.filter(char => isDigit(char) && centerY(char) <= maxRegionCenter)
+        .sort((a, b) => centerY(a) - centerY(b));
+      const [top] = byRow;
+      let region = [];
+      if (top) {
+        const topCenter = centerY(top);
+        const topRow = byRow.filter(char => {
+          const height = Math.min(top.y2 - top.y1, char.y2 - char.y1);
+          return Math.abs(centerY(char) - topCenter) <= height * 0.6;
+        });
+        if (topRow.length === 2) region = topRow.sort((a, b) => a.cx - b.cx);
+      }
+
+      return { left: [first, second], letter, right: [third, fourth, fifth], region };
+    }
+
     function renderPlateResult(chars) {
       if (chars.length === 0) {
         plateVisualContainer.innerHTML = `
@@ -849,22 +875,18 @@
         return;
       }
 
-      const fullText = chars.map(c => c.label).join('');
-      plateCodeString.textContent = `Raw Code: ${fullText}`;
-
-      let leftDigits = '';
-      let middleLetterFa = '';
-      let midDigits = '';
-      let provinceDigits = '';
-
-      if (chars.length >= 7) {
-        leftDigits = chars.slice(0, 2).map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join('');
-        const letterItem = chars[2];
-        middleLetterFa = letterItem ? (PERSIAN_MAPPING[letterItem.label]?.fa || letterItem.label) : '';
-        midDigits = chars.slice(3, 6).map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join('');
-        provinceDigits = chars.slice(6, 8).map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join('');
+      const plate = parseRegistration(chars);
+      const display = char => PERSIAN_MAPPING[char.label]?.fa || char.label;
+      const codes = group => group.map(char => char.label).join('');
+      const leftDigits = plate ? plate.left.map(display).join('') : '';
+      const middleLetterFa = plate ? display(plate.letter) : '';
+      const midDigits = plate ? plate.right.map(display).join('') : '';
+      const provinceDigits = plate ? plate.region.map(display).join('') : '';
+      if (plate) {
+        const code = codes(plate.left) + plate.letter.label + codes(plate.right) + codes(plate.region);
+        plateCodeString.textContent = provinceDigits ? `Raw Code: ${code}` : `Partial Code: ${code} (region unavailable)`;
       } else {
-        leftDigits = chars.map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join(' ');
+        plateCodeString.textContent = 'Registration could not be assembled. See detected characters below.';
       }
 
       // Plate Component with clean .persian-font
@@ -874,14 +896,16 @@
             <span class="font-bold">I.R.</span>
             <span style="font-size: 8px;">IRAN</span>
           </div>
-          <div class="plate-body">
-            <span class="persian-font text-3xl font-extrabold tracking-wide">${leftDigits}</span>
-            ${middleLetterFa ? `<span class="persian-font text-3xl font-black text-blue-900 mx-1">${middleLetterFa}</span>` : ''}
-            <span class="persian-font text-3xl font-extrabold tracking-wide">${midDigits}</span>
+          <div class="plate-body" dir="ltr">
+            ${plate ? `
+              <bdi dir="ltr" class="persian-font text-3xl font-extrabold tracking-wide">${leftDigits}</bdi>
+              <bdi class="persian-font text-3xl font-black text-blue-900 mx-1">${middleLetterFa}</bdi>
+              <bdi dir="ltr" class="persian-font text-3xl font-extrabold tracking-wide">${midDigits}</bdi>
+            ` : chars.map(char => `<bdi class="persian-font text-3xl font-extrabold">${display(char)}</bdi>`).join('')}
             ${provinceDigits ? `
               <div class="iran-box">
                 <span class="iran-box-txt">ایران</span>
-                <span class="persian-font text-xl font-bold">${provinceDigits}</span>
+                <bdi dir="ltr" class="persian-font text-xl font-bold">${provinceDigits}</bdi>
               </div>
             ` : ''}
           </div>

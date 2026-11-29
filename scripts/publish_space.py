@@ -2,9 +2,10 @@ from plate_recognition.models import CHARACTER_READER, HUB_REPO_ID, REPOSITORY_R
 
 
 def main() -> None:
+    from dotenv import dotenv_values
     from huggingface_hub import HfApi
 
-    api = HfApi()
+    api = HfApi(token=dotenv_values(REPOSITORY_ROOT / ".env").get("HF_API_KEY"))
     char_model = f"{CHARACTER_READER.hub_directory}/best.onnx"
     if not api.file_exists(repo_id=HUB_REPO_ID, filename=char_model, repo_type="model"):
         raise SystemExit("Publish the model weights first with python -m scripts.publish_model.")
