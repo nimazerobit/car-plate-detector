@@ -1,7 +1,17 @@
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from ultralytics import YOLO
 
-repository_root = Path(__file__).resolve().parent.parent
-model = YOLO(repository_root / "runs/detect/license_plate_yolo/weights/best.pt")
+from plate_recognition.models import PLATE_DETECTOR
 
-model.export(format="onnx")
+
+if __name__ == "__main__":
+    checkpoint = PLATE_DETECTOR.weights_dir / "best.pt"
+    if not checkpoint.is_file():
+        raise SystemExit(f"Local training checkpoint not found: {checkpoint}")
+
+    model = YOLO(checkpoint)
+    model.export(format="onnx")

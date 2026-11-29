@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Iranian License Plate & Character Detection (WebAssembly)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- ONNX Runtime Web (All providers including WebGPU & WASM SIMD) -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.all.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700;900&family=JetBrains+Mono:wght@400;600&display=swap');
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    /* Fixed: using .persian-font instead of .fa-font to prevent FontAwesome collision */
+    .persian-font {
+      font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, sans-serif;
+    }
+    .mono-font {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .iran-plate-badge {
+      display: inline-flex;
+      align-items: center;
+      background: #ffffff;
+      color: #111827;
+      border: 3px solid #1e3a8a;
+      border-radius: 8px;
+      font-weight: 800;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+      user-select: none;
+      overflow: hidden;
+    }
+    .iran-strip {
+      background: #1d4ed8;
+      color: white;
+      padding: 6px 9px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      letter-spacing: 0.5px;
+      height: 100%;
+    }
+    .plate-body {
+      display: flex;
+      align-items: center;
+      padding: 4px 14px;
+      gap: 12px;
+      font-size: 26px;
+      direction: ltr;
+    }
+    .iran-box {
+      border-left: 2px solid #94a3b8;
+      padding: 2px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+    }
+    .iran-box-txt {
+      font-family: 'Vazirmatn', sans-serif;
+      font-size: 10px;
+      color: #475569;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/60 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <span class="text-3xl">🚗</span>
+        <div>
+          <h1 class="text-lg font-bold text-white flex items-center gap-2">
+            Iranian License Plate Detector
+            <span id="headerEpBadge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              WebAssembly / WebGPU
+            </span>
+          </h1>
+          <p class="text-xs text-slate-400">High-speed In-Browser Client-Side ML via ONNX Runtime Web</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 text-xs">
+        <span class="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 border border-slate-700">
+          <i class="fa-solid fa-lock text-emerald-400"></i> 100% Private
+        </span>
+        <a href="https://huggingface.co/nimazerobit/iranian-license-plate-yolo26" target="_blank"
+           class="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition">
+          <i class="fa-solid fa-cube"></i> Model Weights
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+
+    <!-- Model Loading Card / Status -->
+    <div id="loadingBanner" class="p-4 rounded-xl border border-blue-500/30 bg-blue-950/30">
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center gap-2 text-sm font-semibold text-blue-300">
+          <i id="loadingSpinner" class="fa-solid fa-circle-notch fa-spin text-blue-400"></i>
+          <span id="loadingStatusText">Initializing WebAssembly / WebGPU Runtime...</span>
+        </div>
+        <span id="loadingProgressPercent" class="text-xs font-mono text-blue-400">0%</span>
+      </div>
+      <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+        <div id="loadingProgressBar" class="bg-gradient-to-r from-blue-500 to-indigo-500 h-2 rounded-full transition-all duration-300 w-0"></div>
+      </div>
+      <p id="loadingSubtext" class="text-xs text-slate-400 mt-2">
+        Downloading ONNX weights from Hugging Face (~48MB total). Models are cached in browser storage after initial load.
+      </p>
+    </div>
+
+    <!-- Main Workspace Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- Left Column: Controls & Input -->
+      <div class="lg:col-span-5 space-y-5">
+
+        <!-- Input Selection Tabs & Mode Switcher -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+
+          <!-- Pipeline Speed Mode Selection -->
+          <div class="space-y-1.5">
+            <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+              <span>Detection Mode</span>
+              <span class="text-blue-400 font-normal">Auto-routes for max speed</span>
+            </label>
+            <div class="grid grid-cols-3 gap-1 rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs font-medium">
+              <button id="modeAuto" class="py-1.5 rounded-md bg-blue-600 text-white shadow transition text-center" title="Auto-detects if image is a plate crop or full vehicle">
+                ⚡ Smart Auto
+              </button>
+              <button id="modeOcr" class="py-1.5 rounded-md text-slate-400 hover:text-white transition text-center" title="Skips Stage 1 plate search; runs OCR in ~150ms">
+                🔍 Plate OCR
+              </button>
+              <button id="modeFull" class="py-1.5 rounded-md text-slate-400 hover:text-white transition text-center" title="Searches full image for vehicle license plate">
+                🚗 Car Scene
+              </button>
+            </div>
+          </div>
+
+          <!-- Input Source Tabs -->
+          <div class="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs font-medium">
+            <button id="tabUpload" class="flex-1 py-1.5 rounded-md bg-slate-800 text-white shadow transition">
+              <i class="fa-solid fa-upload mr-1"></i> Upload Image
+            </button>
+            <button id="tabCamera" class="flex-1 py-1.5 rounded-md text-slate-400 hover:text-white transition">
+              <i class="fa-solid fa-camera mr-1"></i> Camera
+            </button>
+          </div>
+
+          <!-- Dropzone -->
+          <div id="uploadContainer">
+            <label for="imageFileInput"
+                   class="border-2 border-dashed border-slate-700 hover:border-blue-500 hover:bg-slate-800/50 transition cursor-pointer rounded-xl p-6 flex flex-col items-center justify-center text-center gap-2 group block">
+              <div class="w-12 h-12 rounded-full bg-blue-500/10 text-blue-400 flex items-center justify-center text-xl group-hover:scale-110 transition">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+              </div>
+              <p class="text-sm font-medium text-slate-200">Click to upload or drag & drop</p>
+              <p class="text-xs text-slate-500">Vehicle image or cropped plate (JPG, PNG, WebP)</p>
+              <input id="imageFileInput" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
+
+          <!-- Camera Stream Container -->
+          <div id="cameraContainer" class="hidden space-y-3">
+            <div class="relative rounded-xl overflow-hidden bg-black aspect-video flex items-center justify-center">
+              <video id="webcamVideo" autoplay playsinline class="w-full h-full object-cover"></video>
+            </div>
+            <div class="flex gap-2">
+              <button id="btnCapturePhoto" class="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                <i class="fa-solid fa-camera"></i> Capture & Detect
+              </button>
+              <button id="btnStopCamera" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs transition">
+                Stop
+              </button>
+            </div>
+          </div>
+
+          <!-- Preset Samples -->
+          <div class="pt-2 border-t border-slate-800">
+            <p class="text-xs text-slate-400 font-semibold mb-2 flex items-center gap-1.5">
+              <i class="fa-solid fa-images text-indigo-400"></i> Try Preset Samples:
+            </p>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <button class="sample-btn p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-left border border-slate-700 flex items-center gap-2"
+                      data-src="samples/plate_sample_1.jpg" data-mode="ocr">
+                <span class="text-base">🔢</span>
+                <div>
+                  <div class="font-medium text-white">Plate Sample 1</div>
+                </div>
+              </button>
+              <button class="sample-btn p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-left border border-slate-700 flex items-center gap-2"
+                      data-src="samples/plate_sample_2.jpg" data-mode="ocr">
+                <span class="text-base">🔢</span>
+                <div>
+                  <div class="font-medium text-white">Plate Sample 2</div>
+                </div>
+              </button>
+              <button class="sample-btn p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-left border border-slate-700 flex items-center gap-2"
+                      data-src="samples/car_sample_1.jpg" data-mode="full">
+                <span class="text-base">🚗</span>
+                <div>
+                  <div class="font-medium text-white">Car Sample 1</div>
+                </div>
+              </button>
+              <button class="sample-btn p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-left border border-slate-700 flex items-center gap-2"
+                      data-src="samples/car_sample_2.jpg" data-mode="full">
+                <span class="text-base">🚙</span>
+                <div>
+                  <div class="font-medium text-white">Car Sample 2</div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Detection Parameters -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <i class="fa-solid fa-sliders text-blue-400"></i> Detection Settings
+          </h2>
+
+          <div class="space-y-3 text-xs">
+            <div>
+              <div class="flex justify-between text-slate-300 mb-1">
+                <span>Confidence Threshold</span>
+                <span id="confValue" class="font-mono text-blue-400">0.30</span>
+              </div>
+              <input id="confSlider" type="range" min="0.10" max="0.90" step="0.05" value="0.30"
+                     class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500">
+            </div>
+
+            <div>
+              <div class="flex justify-between text-slate-300 mb-1">
+                <span>NMS IoU Threshold</span>
+                <span id="iouValue" class="font-mono text-blue-400">0.45</span>
+              </div>
+              <input id="iouSlider" type="range" min="0.10" max="0.90" step="0.05" value="0.45"
+                     class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500">
+            </div>
+
+            <div class="pt-2 flex items-center justify-between border-t border-slate-800 text-slate-400">
+              <span>Active Execution Provider</span>
+              <span id="epBadge" class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[11px] text-emerald-400">
+                wasm-simd
+              </span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Right Column: Results & Visualizer -->
+      <div class="lg:col-span-7 space-y-5">
+
+        <!-- Result Badge & Plate Render Area -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-200 flex items-center gap-2">
+              <i class="fa-solid fa-id-card text-emerald-400"></i> Recognized License Plate
+            </h2>
+            <span id="latencyBadge" class="text-xs font-mono text-slate-400 px-2.5 py-1 rounded bg-slate-800 border border-slate-700">
+              Ready
+            </span>
+          </div>
+
+          <!-- License Plate Visual Representation -->
+          <div class="p-6 bg-slate-950 rounded-xl border border-slate-800/80 flex flex-col items-center justify-center min-h-[120px] text-center">
+            <div id="plateVisualContainer" class="flex flex-col items-center gap-2">
+              <span class="text-xs text-slate-500">Upload or select an image to see detection results</span>
+            </div>
+            <div id="plateCodeString" class="mt-3 text-xs font-mono text-slate-400"></div>
+          </div>
+
+          <!-- Character Breakdown Table -->
+          <div id="charBreakdownContainer" class="hidden space-y-2">
+            <p class="text-xs font-semibold text-slate-400">Decoded Characters:</p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left text-slate-300">
+                <thead class="bg-slate-800/60 text-slate-400 font-semibold border-b border-slate-700">
+                  <tr>
+                    <th class="py-2 px-3">#</th>
+                    <th class="py-2 px-3">Class</th>
+                    <th class="py-2 px-3">Persian Value</th>
+                    <th class="py-2 px-3">Confidence</th>
+                    <th class="py-2 px-3">Bounding Box (x, y, w, h)</th>
+                  </tr>
+                </thead>
+                <tbody id="charTableBody" class="divide-y divide-slate-800 font-mono">
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Visual Canvas Display -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-200 flex items-center gap-2">
+              <i class="fa-solid fa-crosshairs text-blue-400"></i> Annotated Image Canvas
+            </h2>
+            <button id="btnDownloadResult" class="hidden text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1">
+              <i class="fa-solid fa-download"></i> Save Detection
+            </button>
+          </div>
+
+          <div class="relative bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-center overflow-hidden min-h-[340px]">
+            <canvas id="outputCanvas" class="max-w-full max-h-[500px] object-contain rounded-lg"></canvas>
+            <div id="canvasPlaceholder" class="text-center p-8 text-slate-500 space-y-2">
+              <i class="fa-regular fa-image text-4xl text-slate-700"></i>
+              <p class="text-xs">No image loaded yet</p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
+    <!-- Technical Specs & Info -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+      <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+        <div class="font-semibold text-slate-200 flex items-center gap-1.5">
+          <i class="fa-solid fa-microchip text-blue-400"></i> In-Browser WebAssembly / WebGPU
+        </div>
+        <p class="text-slate-400 leading-relaxed">
+          Executes ONNX models compiled to SIMD-enabled WebAssembly and WebGPU directly in modern browsers.
+        </p>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+        <div class="font-semibold text-slate-200 flex items-center gap-1.5">
+          <i class="fa-solid fa-bolt text-emerald-400"></i> Smart Pipeline Fast-Path
+        </div>
+        <p class="text-slate-400 leading-relaxed">
+          Plate crops go straight to character recognition and skip full-scene detection.
+        </p>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+        <div class="font-semibold text-slate-200 flex items-center gap-1.5">
+          <i class="fa-solid fa-shield-halved text-purple-400"></i> Private & Offline Ready
+        </div>
+        <p class="text-slate-400 leading-relaxed">
+          Zero telemetry. Images never touch an external server or API. Once weights are cached, works without an internet connection.
+        </p>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Hidden offscreen canvas for fast pixel extraction -->
+  <canvas id="offscreenCanvas" class="hidden"></canvas>
+
+  <script>
+    // Configuration & Constants
+    const PLATE_MODEL_URL = 'https://huggingface.co/nimazerobit/iranian-license-plate-yolo26/resolve/main/plate_detector/best.onnx';
+    const CHAR_MODEL_URL = 'https://huggingface.co/nimazerobit/iranian-license-plate-yolo26/resolve/main/plate_character_yolo/best.onnx';
+    const CHAR_INPUT_SIZE = 800;
+
+    const CHAR_CLASSES = [
+      '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+      'AA', 'AW', 'BB', 'DD', 'DP', 'FF', 'GG', 'GH', 'HH', 'JJ',
+      'KK', 'LL', 'ML', 'MM', 'NN', 'PP', 'SD', 'SE', 'SH', 'SI',
+      'SS', 'TA', 'TS', 'TT', 'VV', 'YY', 'ZZ'
+    ];
+
+    const PERSIAN_MAPPING = {
+      '0': { fa: '۰', desc: '0' }, '1': { fa: '۱', desc: '1' }, '2': { fa: '۲', desc: '2' },
+      '3': { fa: '۳', desc: '3' }, '4': { fa: '۴', desc: '4' }, '5': { fa: '۵', desc: '5' },
+      '6': { fa: '۶', desc: '6' }, '7': { fa: '۷', desc: '7' }, '8': { fa: '۸', desc: '8' },
+      '9': { fa: '۹', desc: '9' },
+      'AA': { fa: 'الف', desc: 'دولتی - Official' },
+      'AW': { fa: 'ع', desc: 'عمومی و تاکسی - Taxi' },
+      'BB': { fa: 'ب', desc: 'شخصی - Private' },
+      'DD': { fa: 'د', desc: 'شخصی - Private' },
+      'GH': { fa: 'ق', desc: 'شخصی - Private' },
+      'HH': { fa: 'ه', desc: 'شخصی - Private' },
+      'JJ': { fa: 'ج', desc: 'نظامی و شخصی' },
+      'LL': { fa: 'ل', desc: 'ترانزیت و شخصی' },
+      'MM': { fa: 'م', desc: 'شخصی - Private' },
+      'NN': { fa: 'ن', desc: 'شخصی - Private' },
+      'PP': { fa: 'پ', desc: 'پلیس - Police' },
+      'SD': { fa: 'ص', desc: 'شخصی - Private' },
+      'SH': { fa: 'ش', desc: 'ارتش - Military' },
+      'SS': { fa: 'س', desc: 'شخصی - Private' },
+      'TA': { fa: 'ط', desc: 'شخصی - Private' },
+      'TT': { fa: 'ت', desc: 'تاکسی - Taxi' },
+      'VV': { fa: 'و', desc: 'شخصی - Private' },
+      'YY': { fa: 'ی', desc: 'شخصی - Private' },
+      'ZZ': { fa: 'ژ', desc: 'جانبازان و معلولین' }
+    };
+
+    let plateSession = null;
+    let charSession = null;
+    let currentImageElement = null;
+    let currentDetectionMode = 'auto'; // 'auto' | 'ocr' | 'full'
+    let webcamStream = null;
+
+    // DOM Elements
+    const loadingBanner = document.getElementById('loadingBanner');
+    const loadingStatusText = document.getElementById('loadingStatusText');
+    const loadingProgressPercent = document.getElementById('loadingProgressPercent');
+    const loadingProgressBar = document.getElementById('loadingProgressBar');
+    const loadingSpinner = document.getElementById('loadingSpinner');
+
+    const imageFileInput = document.getElementById('imageFileInput');
+    const outputCanvas = document.getElementById('outputCanvas');
+    const canvasPlaceholder = document.getElementById('canvasPlaceholder');
+    const offscreenCanvas = document.getElementById('offscreenCanvas');
+
+    const confSlider = document.getElementById('confSlider');
+    const confValue = document.getElementById('confValue');
+    const iouSlider = document.getElementById('iouSlider');
+    const iouValue = document.getElementById('iouValue');
+
+    const plateVisualContainer = document.getElementById('plateVisualContainer');
+    const plateCodeString = document.getElementById('plateCodeString');
+    const charBreakdownContainer = document.getElementById('charBreakdownContainer');
+    const charTableBody = document.getElementById('charTableBody');
+    const latencyBadge = document.getElementById('latencyBadge');
+    const epBadge = document.getElementById('epBadge');
+    const headerEpBadge = document.getElementById('headerEpBadge');
+    const btnDownloadResult = document.getElementById('btnDownloadResult');
+
+    const modeAuto = document.getElementById('modeAuto');
+    const modeOcr = document.getElementById('modeOcr');
+    const modeFull = document.getElementById('modeFull');
+
+    // Configure WebAssembly paths & concurrency
+    ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+    if (self.crossOriginIsolated) {
+      ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 4);
+    } else {
+      ort.env.wasm.numThreads = 1;
+    }
+
+    // Fast Cache Storage download with progress
+    async function fetchModelWithCache(url, modelName, onProgress) {
+      const cacheName = 'hf-yolo26-models';
+      let cache = null;
+      try {
+        if ('caches' in window) {
+          cache = await caches.open(cacheName);
+          const cachedResponse = await cache.match(url);
+          if (cachedResponse) {
+            console.log(`[Cache] Found ${modelName} in CacheStorage`);
+            onProgress(100);
+            return await cachedResponse.arrayBuffer();
+          }
+        }
+      } catch (err) {
+        console.warn('CacheStorage access note:', err);
+      }
+
+      console.log(`[Network] Fetching ${modelName} from ${url}...`);
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP error ${response.status} loading ${modelName}`);
+
+      const contentLength = response.headers.get('content-length');
+      const totalBytes = contentLength ? parseInt(contentLength, 10) : 0;
+      let loadedBytes = 0;
+
+      const reader = response.body.getReader();
+      const chunks = [];
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loadedBytes += value.length;
+        if (totalBytes > 0) {
+          const percent = Math.min(99, Math.round((loadedBytes / totalBytes) * 100));
+          onProgress(percent);
+        }
+      }
+
+      const combined = new Uint8Array(loadedBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.length;
+      }
+      onProgress(100);
+
+      if (cache) {
+        try {
+          const respToCache = new Response(combined.buffer, {
+            headers: { 'Content-Type': 'application/octet-stream' }
+          });
+          await cache.put(url, respToCache);
+        } catch (e) {
+          console.warn('Cache write notice:', e);
+        }
+      }
+
+      return combined.buffer;
+    }
+
+    // Initialize Models
+    async function initializeModels() {
+      try {
+        // Step 1: Download Plate Detector (800x800, ~9.9 MB)
+        loadingStatusText.textContent = 'Downloading Plate Detector (YOLO26n ~9.9MB)...';
+        const plateBuffer = await fetchModelWithCache(PLATE_MODEL_URL, 'Plate Detector', (pct) => {
+          loadingProgressPercent.textContent = `${Math.round(pct * 0.3)}%`;
+          loadingProgressBar.style.width = `${pct * 0.3}%`;
+        });
+
+        // Step 2: Download Character Detector
+        loadingStatusText.textContent = 'Downloading Character Detector (YOLO26s)...';
+        const charBuffer = await fetchModelWithCache(CHAR_MODEL_URL, 'Character Detector', (pct) => {
+          const overall = 30 + Math.round(pct * 0.5);
+          loadingProgressPercent.textContent = `${overall}%`;
+          loadingProgressBar.style.width = `${overall}%`;
+        });
+
+        // Step 3: Compile Sessions
+        loadingStatusText.textContent = 'Compiling WebAssembly / WebGPU Sessions...';
+        loadingProgressBar.style.width = '85%';
+
+        let providers = ['wasm'];
+        if ('gpu' in navigator) {
+          providers = ['webgpu', 'wasm'];
+        }
+
+        const sessionOptions = {
+          executionProviders: providers,
+          graphOptimizationLevel: 'all'
+        };
+
+        try {
+          plateSession = await ort.InferenceSession.create(plateBuffer, sessionOptions);
+          charSession = await ort.InferenceSession.create(charBuffer, sessionOptions);
+        } catch (gpuErr) {
+          console.warn('WebGPU fallback to wasm:', gpuErr);
+          providers = ['wasm'];
+          plateSession = await ort.InferenceSession.create(plateBuffer, { executionProviders: ['wasm'] });
+          charSession = await ort.InferenceSession.create(charBuffer, { executionProviders: ['wasm'] });
+        }
+
+        loadingProgressBar.style.width = '100%';
+        loadingProgressPercent.textContent = '100%';
+
+        const activeEp = providers[0] === 'webgpu' ? 'webgpu (GPU)' : (self.crossOriginIsolated ? 'wasm-multithread' : 'wasm-simd');
+        epBadge.textContent = activeEp;
+        headerEpBadge.textContent = activeEp;
+
+        // UI Ready
+        loadingBanner.classList.remove('border-blue-500/30', 'bg-blue-950/30');
+        loadingBanner.classList.add('border-emerald-500/30', 'bg-emerald-950/20');
+        loadingSpinner.className = 'fa-solid fa-circle-check text-emerald-400';
+        loadingStatusText.textContent = `Ready (${activeEp})`;
+        loadingStatusText.className = 'text-emerald-300 font-semibold';
+        document.getElementById('loadingSubtext').textContent = 'Models ready for high-speed client-side inference!';
+
+        setTimeout(() => {
+          loadingBanner.style.display = 'none';
+        }, 2500);
+
+        // Preload first sample
+        loadSampleImage('samples/car_sample_1.jpg', 'full');
+
+      } catch (err) {
+        console.error('Initialization error:', err);
+        loadingSpinner.className = 'fa-solid fa-triangle-exclamation text-rose-400';
+        loadingStatusText.textContent = `Load Error: ${err.message}`;
+        loadingStatusText.className = 'text-rose-400 font-semibold';
+      }
+    }
+
+    // Fast Preprocessing (optimized loop + single linear buffer)
+    function preprocess(imageSource, targetW, targetH, cropRect = null, placement = null) {
+      offscreenCanvas.width = targetW;
+      offscreenCanvas.height = targetH;
+      const ctx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.clearRect(0, 0, targetW, targetH);
+
+      if (cropRect) {
+        ctx.fillStyle = 'rgb(114, 114, 114)';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(
+          imageSource,
+          cropRect.x1, cropRect.y1, cropRect.x2 - cropRect.x1, cropRect.y2 - cropRect.y1,
+          placement.left, placement.top, placement.width, placement.height
+        );
+      } else {
+        ctx.drawImage(imageSource, 0, 0, targetW, targetH);
+      }
+
+      const imgData = ctx.getImageData(0, 0, targetW, targetH);
+      const data = imgData.data;
+      const totalPixels = targetW * targetH;
+      const float32Data = new Float32Array(3 * totalPixels);
+
+      const inv255 = 1.0 / 255.0;
+      const rOffset = 0;
+      const gOffset = totalPixels;
+      const bOffset = totalPixels * 2;
+
+      for (let i = 0, p = 0; i < totalPixels; i++, p += 4) {
+        float32Data[rOffset + i] = data[p] * inv255;
+        float32Data[gOffset + i] = data[p + 1] * inv255;
+        float32Data[bOffset + i] = data[p + 2] * inv255;
+      }
+
+      return new ort.Tensor('float32', float32Data, [1, 3, targetH, targetW]);
+    }
+
+    // Fast NMS
+    function nms(boxes, iouThreshold) {
+      boxes.sort((a, b) => b.score - a.score);
+      const keep = [];
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        let overlap = false;
+        for (let j = 0; j < keep.length; j++) {
+          const k = keep[j];
+          const x1 = Math.max(k.x1, b.x1);
+          const y1 = Math.max(k.y1, b.y1);
+          const x2 = Math.min(k.x2, b.x2);
+          const y2 = Math.min(k.y2, b.y2);
+          const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+          if (inter > 0) {
+            const area1 = (k.x2 - k.x1) * (k.y2 - k.y1);
+            const area2 = (b.x2 - b.x1) * (b.y2 - b.y1);
+            const union = area1 + area2 - inter;
+            if (union > 0 && (inter / union) > iouThreshold) {
+              overlap = true;
+              break;
+            }
+          }
+        }
+        if (!overlap) keep.push(b);
+      }
+      return keep;
+    }
+
+    // Character OCR on a designated crop/image
+    async function runCharOcr(imageElement, cropRect, confThresh) {
+      const cropW = cropRect.x2 - cropRect.x1;
+      const cropH = cropRect.y2 - cropRect.y1;
+
+      const scale = CHAR_INPUT_SIZE / Math.max(cropW, cropH);
+      const width = Math.max(1, Math.round(cropW * scale));
+      const height = Math.max(1, Math.round(cropH * scale));
+      const left = Math.floor((CHAR_INPUT_SIZE - width) / 2);
+      const top = Math.floor((CHAR_INPUT_SIZE - height) / 2);
+      const charTensor = preprocess(imageElement, CHAR_INPUT_SIZE, CHAR_INPUT_SIZE, cropRect, {
+        left, top, width, height
+      });
+      const charOut = await charSession.run({ images: charTensor });
+      const { data: cData, dims } = charOut.output0;
+      const [batch, channels, numCharAnchors] = dims;
+      if (batch !== 1 || channels !== 4 + CHAR_CLASSES.length || !numCharAnchors) {
+        throw new Error('Unexpected character reader output shape');
+      }
+
+      const r0 = 0, r1 = numCharAnchors, r2 = 2 * numCharAnchors, r3 = 3 * numCharAnchors;
+      const scaleX = cropW / width;
+      const scaleY = cropH / height;
+
+      const charDetections = [];
+      for (let i = 0; i < numCharAnchors; i++) {
+        let maxScore = -1;
+        let maxClass = -1;
+
+        for (let k = 0; k < CHAR_CLASSES.length; k++) {
+          const score = cData[(4 + k) * numCharAnchors + i];
+          if (score > maxScore) {
+            maxScore = score;
+            maxClass = k;
+          }
+        }
+
+        if (maxScore > confThresh) {
+          const cx = cData[r0 + i] - left;
+          const cy = cData[r1 + i] - top;
+          const bw = cData[r2 + i];
+          const bh = cData[r3 + i];
+
+          const rx1 = Math.max(cropRect.x1, cropRect.x1 + (cx - bw * 0.5) * scaleX);
+          const ry1 = Math.max(cropRect.y1, cropRect.y1 + (cy - bh * 0.5) * scaleY);
+          const rx2 = Math.min(cropRect.x2, cropRect.x1 + (cx + bw * 0.5) * scaleX);
+          const ry2 = Math.min(cropRect.y2, cropRect.y1 + (cy + bh * 0.5) * scaleY);
+          if (rx2 <= rx1 || ry2 <= ry1) continue;
+
+          charDetections.push({
+            x1: rx1, y1: ry1, x2: rx2, y2: ry2,
+            cx: rx1 + (rx2 - rx1) * 0.5,
+            score: maxScore,
+            cls: maxClass,
+            label: CHAR_CLASSES[maxClass]
+          });
+        }
+      }
+
+      const keptChars = nms(charDetections, 0.40);
+      keptChars.sort((a, b) => a.cx - b.cx);
+      return keptChars;
+    }
+
+    // Plate Detector on full scene
+    async function runPlateDetector(imageElement, origW, origH, confThresh, iouThresh) {
+      const plateTensor = preprocess(imageElement, 800, 800);
+      const plateOut = await plateSession.run({ images: plateTensor });
+      const pData = plateOut.output0.data;
+      const numPlateAnchors = 13125;
+
+      const r0 = 0, r1 = numPlateAnchors, r2 = 2 * numPlateAnchors, r3 = 3 * numPlateAnchors, r4 = 4 * numPlateAnchors;
+      const scaleX = origW / 800.0;
+      const scaleY = origH / 800.0;
+
+      const plateDetections = [];
+      for (let i = 0; i < numPlateAnchors; i++) {
+        const score = pData[r4 + i];
+        if (score > confThresh) {
+          const cx = pData[r0 + i];
+          const cy = pData[r1 + i];
+          const bw = pData[r2 + i];
+          const bh = pData[r3 + i];
+
+          const x1 = Math.max(0, (cx - bw * 0.5) * scaleX);
+          const y1 = Math.max(0, (cy - bh * 0.5) * scaleY);
+          const x2 = Math.min(origW, (cx + bw * 0.5) * scaleX);
+          const y2 = Math.min(origH, (cy + bh * 0.5) * scaleY);
+
+          plateDetections.push({ x1, y1, x2, y2, score });
+        }
+      }
+
+      return nms(plateDetections, iouThresh);
+    }
+
+    // Main Inference Router (Accelerated Fast-Path)
+    async function runDetection(imageElement) {
+      if (!plateSession || !charSession) {
+        alert('Models are still compiling. Please wait a few seconds.');
+        return;
+      }
+
+      const startTime = performance.now();
+      const confThresh = parseFloat(confSlider.value);
+      const iouThresh = parseFloat(iouSlider.value);
+
+      const origW = imageElement.naturalWidth || imageElement.videoWidth || imageElement.width;
+      const origH = imageElement.naturalHeight || imageElement.videoHeight || imageElement.height;
+
+      outputCanvas.width = origW;
+      outputCanvas.height = origH;
+      const ctx = outputCanvas.getContext('2d');
+      ctx.drawImage(imageElement, 0, 0, origW, origH);
+      canvasPlaceholder.style.display = 'none';
+
+      const aspectRatio = origW / origH;
+      let keptPlates = [];
+      let plateCropRect = null;
+      let keptChars = [];
+      let pipelineInfo = '';
+
+      // SPEEDUP FAST-PATH:
+      // If user selected 'ocr' mode OR if in 'auto' mode with aspect ratio >= 2.0 (cropped plate),
+      // directly run Character OCR and skip the heavy 800x800 Stage 1!
+      const isLikelyPlateCrop = (currentDetectionMode === 'ocr') ||
+                                (currentDetectionMode === 'auto' && aspectRatio >= 2.0);
+
+      if (isLikelyPlateCrop) {
+        plateCropRect = { x1: 0, y1: 0, x2: origW, y2: origH };
+        keptChars = await runCharOcr(imageElement, plateCropRect, confThresh);
+
+        // Finish here when a crop has recognizable characters or OCR-only mode is selected.
+        if (keptChars.length >= 2 || currentDetectionMode === 'ocr') {
+          pipelineInfo = 'Plate crop OCR';
+        } else if (currentDetectionMode === 'auto') {
+          // If auto failed to find characters on crop, fallback to full scene search
+          keptPlates = await runPlateDetector(imageElement, origW, origH, confThresh, iouThresh);
+          pipelineInfo = 'Car Scene (Fallback)';
+        }
+      } else {
+        // Car Scene search
+        keptPlates = await runPlateDetector(imageElement, origW, origH, confThresh, iouThresh);
+        pipelineInfo = 'Full Car Pipeline';
+      }
+
+      // If full scene search was performed
+      if (keptPlates.length > 0) {
+        const bestPlate = keptPlates[0];
+        const padX = (bestPlate.x2 - bestPlate.x1) * 0.05;
+        const padY = (bestPlate.y2 - bestPlate.y1) * 0.05;
+        plateCropRect = {
+          x1: Math.max(0, bestPlate.x1 - padX),
+          y1: Math.max(0, bestPlate.y1 - padY),
+          x2: Math.min(origW, bestPlate.x2 + padX),
+          y2: Math.min(origH, bestPlate.y2 + padY),
+        };
+
+        // Draw plate box
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = Math.max(3, Math.round(origW / 250));
+        ctx.strokeRect(bestPlate.x1, bestPlate.y1, bestPlate.x2 - bestPlate.x1, bestPlate.y2 - bestPlate.y1);
+
+        ctx.fillStyle = '#22c55e';
+        const label = `License Plate: ${(bestPlate.score * 100).toFixed(1)}%`;
+        ctx.font = `bold ${Math.max(12, Math.round(origW / 45))}px system-ui`;
+        ctx.fillText(label, bestPlate.x1, Math.max(20, bestPlate.y1 - 6));
+
+        // Run OCR on detected plate crop
+        keptChars = await runCharOcr(imageElement, plateCropRect, confThresh);
+      }
+
+      // Draw Character Bounding Boxes
+      ctx.lineWidth = Math.max(2, Math.round(origW / 400));
+      ctx.font = `bold ${Math.max(11, Math.round(origW / 55))}px system-ui`;
+
+      keptChars.forEach((ch) => {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeRect(ch.x1, ch.y1, ch.x2 - ch.x1, ch.y2 - ch.y1);
+
+        const badgeText = `${ch.label} ${(ch.score * 100).toFixed(0)}%`;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(ch.x1, Math.max(0, ch.y1 - 16), ctx.measureText(badgeText).width + 6, 16);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText(badgeText, ch.x1 + 3, Math.max(12, ch.y1 - 3));
+      });
+
+      const totalTime = Math.round(performance.now() - startTime);
+      latencyBadge.textContent = `${totalTime} ms (${pipelineInfo})`;
+
+      // Render Plate & Table without empty box characters
+      renderPlateResult(keptChars);
+      btnDownloadResult.classList.remove('hidden');
+    }
+
+    // Render Iranian License Plate (Fixed: no FontAwesome .fa-font conflict)
+    function renderPlateResult(chars) {
+      if (chars.length === 0) {
+        plateVisualContainer.innerHTML = `
+          <div class="text-amber-400 text-xs flex items-center gap-2">
+            <i class="fa-solid fa-circle-exclamation"></i> No characters detected above threshold.
+          </div>
+        `;
+        plateCodeString.textContent = '';
+        charBreakdownContainer.classList.add('hidden');
+        return;
+      }
+
+      const fullText = chars.map(c => c.label).join('');
+      plateCodeString.textContent = `Raw Code: ${fullText}`;
+
+      let leftDigits = '';
+      let middleLetterFa = '';
+      let midDigits = '';
+      let provinceDigits = '';
+
+      if (chars.length >= 7) {
+        leftDigits = chars.slice(0, 2).map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join('');
+        const letterItem = chars[2];
+        middleLetterFa = letterItem ? (PERSIAN_MAPPING[letterItem.label]?.fa || letterItem.label) : '';
+        midDigits = chars.slice(3, 6).map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join('');
+        provinceDigits = chars.slice(6, 8).map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join('');
+      } else {
+        leftDigits = chars.map(c => PERSIAN_MAPPING[c.label]?.fa || c.label).join(' ');
+      }
+
+      // Plate Component with clean .persian-font
+      plateVisualContainer.innerHTML = `
+        <div class="iran-plate-badge">
+          <div class="iran-strip">
+            <span class="font-bold">I.R.</span>
+            <span style="font-size: 8px;">IRAN</span>
+          </div>
+          <div class="plate-body">
+            <span class="persian-font text-3xl font-extrabold tracking-wide">${leftDigits}</span>
+            ${middleLetterFa ? `<span class="persian-font text-3xl font-black text-blue-900 mx-1">${middleLetterFa}</span>` : ''}
+            <span class="persian-font text-3xl font-extrabold tracking-wide">${midDigits}</span>
+            ${provinceDigits ? `
+              <div class="iran-box">
+                <span class="iran-box-txt">ایران</span>
+                <span class="persian-font text-xl font-bold">${provinceDigits}</span>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+
+      // Breakdown Table
+      charTableBody.innerHTML = '';
+      chars.forEach((c, idx) => {
+        const info = PERSIAN_MAPPING[c.label] || { fa: c.label, desc: 'Model class' };
+        const row = document.createElement('tr');
+        row.className = 'hover:bg-slate-800/40 transition';
+        row.innerHTML = `
+          <td class="py-2 px-3 text-slate-500">${idx + 1}</td>
+          <td class="py-2 px-3 text-blue-400 font-bold">${c.label}</td>
+          <td class="py-2 px-3 text-emerald-400 persian-font text-base font-bold">${info.fa} <span class="text-[10px] text-slate-400 font-normal">(${info.desc})</span></td>
+          <td class="py-2 px-3">${(c.score * 100).toFixed(1)}%</td>
+          <td class="py-2 px-3 text-[11px] text-slate-400">${Math.round(c.x1)}, ${Math.round(c.y1)}, ${Math.round(c.x2 - c.x1)}, ${Math.round(c.y2 - c.y1)}</td>
+        `;
+        charTableBody.appendChild(row);
+      });
+
+      charBreakdownContainer.classList.remove('hidden');
+    }
+
+    // Load sample image
+    function loadSampleImage(src, mode = null) {
+      if (mode) setDetectionMode(mode);
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        currentImageElement = img;
+        runDetection(img);
+      };
+      img.src = src;
+    }
+
+    // Mode Toggle Buttons
+    function setDetectionMode(mode) {
+      currentDetectionMode = mode;
+      [modeAuto, modeOcr, modeFull].forEach(btn => {
+        btn.className = 'py-1.5 rounded-md text-slate-400 hover:text-white transition text-center';
+      });
+      if (mode === 'auto') {
+        modeAuto.className = 'py-1.5 rounded-md bg-blue-600 text-white shadow transition text-center';
+      } else if (mode === 'ocr') {
+        modeOcr.className = 'py-1.5 rounded-md bg-blue-600 text-white shadow transition text-center';
+      } else if (mode === 'full') {
+        modeFull.className = 'py-1.5 rounded-md bg-blue-600 text-white shadow transition text-center';
+      }
+    }
+
+    modeAuto.addEventListener('click', () => { setDetectionMode('auto'); if (currentImageElement) runDetection(currentImageElement); });
+    modeOcr.addEventListener('click', () => { setDetectionMode('ocr'); if (currentImageElement) runDetection(currentImageElement); });
+    modeFull.addEventListener('click', () => { setDetectionMode('full'); if (currentImageElement) runDetection(currentImageElement); });
+
+    // Event Listeners
+    imageFileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          currentImageElement = img;
+          runDetection(img);
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.querySelectorAll('.sample-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const src = btn.getAttribute('data-src');
+        const mode = btn.getAttribute('data-mode');
+        loadSampleImage(src, mode);
+      });
+    });
+
+    confSlider.addEventListener('input', () => {
+      confValue.textContent = parseFloat(confSlider.value).toFixed(2);
+      if (currentImageElement) runDetection(currentImageElement);
+    });
+
+    iouSlider.addEventListener('input', () => {
+      iouValue.textContent = parseFloat(iouSlider.value).toFixed(2);
+      if (currentImageElement) runDetection(currentImageElement);
+    });
+
+    // Camera handling
+    const tabUpload = document.getElementById('tabUpload');
+    const tabCamera = document.getElementById('tabCamera');
+    const uploadContainer = document.getElementById('uploadContainer');
+    const cameraContainer = document.getElementById('cameraContainer');
+    const webcamVideo = document.getElementById('webcamVideo');
+    const btnCapturePhoto = document.getElementById('btnCapturePhoto');
+    const btnStopCamera = document.getElementById('btnStopCamera');
+
+    tabUpload.addEventListener('click', () => {
+      tabUpload.className = 'flex-1 py-1.5 rounded-md bg-blue-600 text-white shadow transition';
+      tabCamera.className = 'flex-1 py-1.5 rounded-md text-slate-400 hover:text-white transition';
+      uploadContainer.classList.remove('hidden');
+      cameraContainer.classList.add('hidden');
+      stopWebcam();
+    });
+
+    tabCamera.addEventListener('click', async () => {
+      tabCamera.className = 'flex-1 py-1.5 rounded-md bg-blue-600 text-white shadow transition';
+      tabUpload.className = 'flex-1 py-1.5 rounded-md text-slate-400 hover:text-white transition';
+      uploadContainer.classList.add('hidden');
+      cameraContainer.classList.remove('hidden');
+      await startWebcam();
+    });
+
+    async function startWebcam() {
+      try {
+        webcamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 } }
+        });
+        webcamVideo.srcObject = webcamStream;
+      } catch (err) {
+        alert('Could not access camera: ' + err.message);
+      }
+    }
+
+    function stopWebcam() {
+      if (webcamStream) {
+        webcamStream.getTracks().forEach(track => track.stop());
+        webcamStream = null;
+      }
+    }
+
+    btnStopCamera.addEventListener('click', () => {
+      stopWebcam();
+      tabUpload.click();
+    });
+
+    btnCapturePhoto.addEventListener('click', () => {
+      if (!webcamVideo.videoWidth) return;
+      currentImageElement = webcamVideo;
+      runDetection(webcamVideo);
+    });
+
+    btnDownloadResult.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'plate-detection-result.png';
+      link.href = outputCanvas.toDataURL();
+      link.click();
+    });
+
+    // Start loading models on startup
+    window.addEventListener('DOMContentLoaded', initializeModels);
+  </script>
+</body>
+</html>

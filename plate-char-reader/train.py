@@ -1,6 +1,8 @@
 import os
 import torch
+import yaml
 from pathlib import Path
+from getpass import getpass
 from dotenv import load_dotenv
 from roboflow import Roboflow
 from ultralytics import YOLO
@@ -13,53 +15,85 @@ def main():
     dataset_dir = repository_root / "dataset" / "plate-char-reader"
     data_yaml = dataset_dir / "data.yaml"
 
+    # Export dataset without generating a Roboflow version
     if not data_yaml.is_file():
-        ROBOFLOW_API_KEY = os.getenv("ROBOFLOW_API_KEY")
-        if not ROBOFLOW_API_KEY:
-            ROBOFLOW_API_KEY = input("Please enter your Roboflow API Key: ")
+        api_key = os.getenv("ROBOFLOW_API_KEY")
 
-        rf = Roboflow(api_key=ROBOFLOW_API_KEY)
-        workspace = rf.workspace("dummy-ws")
-        project = workspace.project("iranian-plate-character-finder")
-        version = project.version(int(3))
-        dataset = version.download(
-            "yolo26", location=str(dataset_dir), overwrite=True
+        if not api_key:
+            api_key = getpass("Please enter your Roboflow API Key: ")
+
+        workspace_id = "nima-osybd"
+        project_id = "iranian-plate-character"
+
+        rf = Roboflow(api_key=api_key)
+        workspace = rf.workspace(workspace_id)
+
+        dataset_dir.mkdir(parents=True, exist_ok=True)
+
+        print("Exporting original annotated images...")
+
+        export_path = workspace.search_export(
+            query="split:train OR split:valid OR split:test",
+            format="yolo26",
+            dataset=project_id,
+            location=str(dataset_dir),
+            extract_zip=True
         )
-        data_yaml = Path(dataset.location) / "data.yaml"
 
+        data_yaml = Path(export_path) / "data.yaml"
+
+    else:
+        print("Using existing local dataset.")
+
+    # Validate dataset configuration
+    if not data_yaml.is_file():
+        raise FileNotFoundError(
+            f"Dataset configuration not found: {data_yaml}"
+        )
+
+    with open(data_yaml, "r", encoding="utf-8") as file:
+        config = yaml.safe_load(file)
+
+    if not config.get("train") or not config.get("val"):
+        raise ValueError(
+            "Dataset requires separate training and validation splits."
+        )
+
+    print(f"Dataset: {data_yaml}")
+    print(f"Number of classes: {len(config['names'])}")
+
+    # Select training device
     device = 0 if torch.cuda.is_available() else "cpu"
-    print(f"Starting character detector training on device: {device}...")
+
+    print(f"Starting character detector training on device: {device}")
 
     model = YOLO("yolo26s.pt")
 
     results = model.train(
         data=str(data_yaml),
         project=str(repository_root / "runs/detect"),
-        epochs=160,
-        imgsz=416,
-        batch=-1,
+        epochs=250,
+        imgsz=800,
+        batch=-1 if device == 0 else 8,
         device=device,
         name="plate_character_yolo",
         plots=True,
-        patience=30,
+        patience=50,
         workers=4,
-        rect=False,
+        rect=True,
         cos_lr=True,
-        
+
         # OCR essential augmentations
         fliplr=0.0,
         flipud=0.0,
         mosaic=0.0,
         erasing=0.0,
-        
-        # Night / low light / low quality camera augmentations
-        degrees=6.0,
-        scale=0.3,
-        
-        # Loss balance for 30 fine-grained character classes
-        cls=1.1,
+
+        # Loss balance for fine-grained character detection
+        cls=0.5,
         box=7.5
     )
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

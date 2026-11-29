@@ -1,5 +1,6 @@
 .env
-yolo26*.pt
+*.pt
+*.onnx
 args.yaml
 .venv
 __pycache__
