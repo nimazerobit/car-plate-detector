@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Detect Iranian license plates and read their characters in your browser."
+    />
+    <title>Iranian License Plate Detector</title>
+    <link rel="stylesheet" href="style.css" />
+    <script
+      src="./node_modules/onnxruntime-web/dist/ort.all.min.js"
+      defer
+    ></script>
+    <script src="app.js" data-model-root="../runs/detect" defer></script>
+  </head>
+  <body>
+    <header>
+      <h1>Iranian License Plate Detector</h1>
+      <a href="https://github.com/nimazerobit/car-plate-detector"
+        >View on GitHub</a
+      >
+      <p>
+        Try a sample, choose an image, or capture a photo. Your browser
+        processes the image on your device.
+      </p>
+    </header>
+
+    <main>
+      <p id="status" role="status">
+        Loading the models, about 48 MB on the first visit…
+      </p>
+      <div class="workspace">
+        <section class="panel" aria-labelledby="input-heading">
+          <h2 id="input-heading">Image input</h2>
+          <fieldset id="controls" disabled>
+            <label for="sample">Sample image</label>
+            <select id="sample">
+              <option value="">Choose a sample</option>
+              <option value="car_sample_1.jpg">Car 1</option>
+              <option value="car_sample_2.jpg">Car 2</option>
+              <option value="plate_sample_1.jpg">Plate crop</option>
+            </select>
+
+            <label for="image-file">Your image</label>
+            <input id="image-file" type="file" accept="image/*" />
+
+            <button id="start-camera" type="button">Open camera</button>
+            <div id="camera" hidden>
+              <video
+                id="camera-preview"
+                autoplay
+                muted
+                playsinline
+                aria-label="Camera preview"
+              ></video>
+              <div class="actions">
+                <button id="capture" type="button">Capture photo</button>
+                <button id="stop-camera" type="button">Close camera</button>
+              </div>
+            </div>
+
+            <label for="mode">Detection mode</label>
+            <select id="mode">
+              <option value="auto">Automatic</option>
+              <option value="full">Vehicle photo</option>
+              <option value="ocr">Cropped plate</option>
+            </select>
+
+            <details>
+              <summary>Detection settings</summary>
+              <label for="confidence"
+                >Minimum confidence
+                <output id="confidence-value">0.30</output></label
+              >
+              <input
+                id="confidence"
+                type="range"
+                min="0.10"
+                max="0.90"
+                step="0.05"
+                value="0.30"
+              />
+              <label for="overlap"
+                >Plate box overlap threshold
+                <output id="overlap-value">0.45</output></label
+              >
+              <input
+                id="overlap"
+                type="range"
+                min="0.10"
+                max="0.90"
+                step="0.05"
+                value="0.45"
+              />
+            </details>
+          </fieldset>
+        </section>
+
+        <section class="panel" aria-labelledby="result-heading">
+          <div class="result-heading">
+            <h2 id="result-heading">Result</h2>
+            <button id="download" type="button" hidden>Download image</button>
+          </div>
+          <p id="placeholder">Choose an image to see the detections.</p>
+          <canvas
+            id="result-image"
+            aria-label="Image with plate and character detections"
+            hidden
+          ></canvas>
+          <p id="plate" class="plate" lang="fa" dir="ltr" hidden></p>
+          <p id="registration"></p>
+          <table id="detections" hidden>
+            <thead>
+              <tr>
+                <th>Character</th>
+                <th>Model class</th>
+                <th>Confidence</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

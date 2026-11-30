@@ -5,4 +5,3 @@ numpy
 onnx
 onnxruntime
 python-dotenv
-huggingface-hub>=1.0

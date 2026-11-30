@@ -1,9 +1,11 @@
 .env
 *.pt
 *.onnx
+!/runs/detect/*/weights/best.pt
+!/runs/detect/*/weights/best.onnx
 args.yaml
 .venv
 __pycache__
+node_modules/
 outputs/
 /dataset/
-/runs/

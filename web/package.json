@@ -1,0 +1,7 @@
+{
+  "name": "car-plate-detector-web",
+  "private": true,
+  "dependencies": {
+    "onnxruntime-web": "1.20.1"
+  }
+}
