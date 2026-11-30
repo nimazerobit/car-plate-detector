@@ -77,10 +77,5 @@ AA AW BB DD DP FF GG GH HH JJ KK LL ML MM NN PP SD SE SH SI SS TA TS TT VV YY ZZ
 
 ## Datasets and attribution
 
-<<<<<<< HEAD
-- Plate detector training used `zahra-bubwt/drhoseinpur`, version 1, on Roboflow.
-- Character reader training used Iranian Plate Character on Roboflow. [Iranian Plate Character dataset](https://universe.roboflow.com/nima-osybd/iranian-plate-character)
-=======
 - Plate detector training used the Roboflow `zahra-bubwt/drhoseinpur` dataset, version 1.
 - Character reader training used [**Iranian Plate Character**](https://universe.roboflow.com/nima-osybd/iranian-plate-character) on Roboflow.
->>>>>>> 813c3aedd29ab96cb748892656d96b39e97a61a1
